@@ -41,7 +41,7 @@ from ..models import Permission
 from ..paths import FullDiskPathResolver, SafePathResolver
 from ..security import Account, hash_password
 from .bandwidth_heartbeat import BandwidthHeartbeat
-from .controller import ServerController, discover_urls, group_access_urls
+from .controller import ServerController, overview_urls
 
 BG = "#070d13"
 SIDEBAR = "#090f15"
@@ -427,15 +427,12 @@ class CHFSApplication(tk.Tk):
             command=self._toggle_local_address_visibility,
             style="Surface.TCheckbutton",
         ).pack(side="right", anchor="n", padx=(12, 0))
-        urls = discover_urls(
+        visible_urls = overview_urls(
             self.host_var.get(),
             self._safe_int(self.port_var.get(), 8080),
             https=bool(self.tls_cert_var.get() and self.tls_key_var.get()),
+            show_local=self.show_local_addresses_var.get(),
         )
-        lan_urls, local_urls = group_access_urls(urls)
-        visible_urls = [("局域网", url) for url in lan_urls]
-        if self.show_local_addresses_var.get() or not visible_urls:
-            visible_urls.extend(("本机", url) for url in local_urls)
         body = ttk.Frame(addresses, style="FlatSurface.TFrame")
         body.pack(fill="both", expand=True)
         body.columnconfigure(0, weight=1)
@@ -470,24 +467,26 @@ class CHFSApplication(tk.Tk):
                 bg=SURFACE_ALT,
                 fg=MUTED,
                 font=("Microsoft YaHei UI", 9),
-                width=6,
+                width=7,
                 anchor="w",
                 justify="left",
                 padx=0,
                 pady=1,
                 bd=0,
-            ).pack(side="left")
+            ).pack(side="left", padx=(0, 8))
             url_label = tk.Label(
                 row,
                 text=url,
                 bg=SURFACE_ALT,
                 fg=ACCENT,
                 cursor="hand2",
-                font=("Cascadia Mono", 9, "underline"),
+                font=("Cascadia Mono", 8, "underline"),
                 anchor="w",
                 justify="left",
             )
             url_label.pack(side="left", fill="x", expand=True)
+            # 高 DPI 或较长地址在可用宽度内折行，保持链接和二维码使用完整 URL。
+            url_label.bind("<Configure>", lambda event: event.widget.configure(wraplength=max(1, event.width - 6)))
             url_label.bind("<Button-1>", lambda _event, value=url: webbrowser.open(value))
             url_label.bind("<Button-3>", lambda _event, value=url: self._copy(value))
             row.bind("<Enter>", lambda _event, value=url: self._show_qr(value))
@@ -1220,7 +1219,7 @@ class CHFSApplication(tk.Tk):
                 elif self.host_var.get().strip() in {"127.0.0.1", "::1", "localhost"}:
                     self.status_detail_var.set("本机文件服务在线")
                 else:
-                    self.status_detail_var.set("局域网文件服务在线")
+                    self.status_detail_var.set("文件服务在线")
                 self.toggle_button.configure(text="停止服务", style="Running.TButton")
                 self._apply_overview_status_style(running=True)
             elif state == "stopped":

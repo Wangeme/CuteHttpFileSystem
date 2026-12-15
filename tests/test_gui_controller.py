@@ -11,7 +11,7 @@ from unittest.mock import MagicMock, patch
 
 from chfs.config import AppConfig
 from chfs.gui.app import CHFSApplication
-from chfs.gui.controller import ServerController, discover_urls, group_access_urls
+from chfs.gui.controller import ServerController, discover_urls, group_access_urls, overview_urls
 
 
 class DesktopSharedTextTests(unittest.TestCase):
@@ -70,6 +70,26 @@ class ServerControllerTests(unittest.TestCase):
                 self.assertEqual(controller.state, "running")
                 self.assertTrue(controller.stop())
             self.assertIsNone(controller.last_error)
+
+    @patch("chfs.gui.controller.psutil.net_if_stats", return_value={})
+    @patch("chfs.gui.controller.psutil.net_if_addrs")
+    @patch("chfs.gui.controller.socket.getaddrinfo")
+    def test_overview_dual_network(self, lookup, interfaces, stats) -> None:
+        lan, tail, vm = "192.168.1.7", "100.90.1.2", "172.17.1.1"
+        lookup.return_value = [(socket.AF_INET, 0, 0, "", (ip, 0)) for ip in (vm, lan, "100.70.1.2")]
+        interfaces.return_value = {
+            name: [SimpleNamespace(family=socket.AF_INET, address=ip)]
+            for name, ip in (("Tailscale", tail), ("vEthernet (WSL)", vm), ("WLAN", lan))
+        }
+        rows = [("局域网", f"https://{lan}:8443"), ("Tailscale", f"https://{tail}:8443")]
+        self.assertEqual(overview_urls("0.0.0.0", 8443, https=True), rows)
+        self.assertEqual(overview_urls("0.0.0.0", 8443, https=True, show_local=True),
+                         rows + [("本机", "https://127.0.0.1:8443")])
+        self.assertEqual(overview_urls(tail, 8443, https=True), rows[1:])
+        self.assertEqual(overview_urls(lan, 8443, https=True), rows[:1])
+        self.assertEqual(overview_urls("127.0.0.1", 8080), [("本机", "http://127.0.0.1:8080")])
+        interfaces.return_value.pop("Tailscale")
+        self.assertEqual(overview_urls("0.0.0.0", 8443, https=True), rows[:1])
 
     def test_discover_urls_formats_ipv6_and_fixed_host(self) -> None:
         self.assertEqual(discover_urls("127.0.0.1", 8080), ["http://127.0.0.1:8080"])

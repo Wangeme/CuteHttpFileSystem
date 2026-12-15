@@ -9,6 +9,7 @@ import logging
 from collections.abc import Callable
 from urllib.parse import urlsplit
 
+import psutil
 import uvicorn
 
 from ..config import AppConfig
@@ -257,3 +258,41 @@ def group_access_urls(urls: list[str]) -> tuple[list[str], list[str]]:
     if preferred_index is None:
         return [], list(urls)
     return [urls[preferred_index]], [url for index, url in enumerate(urls) if index != preferred_index]
+
+
+def overview_urls(host: str, port: int, *, https: bool = False, show_local: bool = False) -> list[tuple[str, str]]:
+    """按实际网卡区分 Tailscale 和普通入口，固定监听时只显示绑定的地址。"""
+    urls = discover_urls(host, port, https=https)
+    tailscale: list[str] = []
+    virtual: set[str] = set()
+    try:
+        stats = psutil.net_if_stats()
+        interfaces = psutil.net_if_addrs()
+    except (OSError, psutil.Error):
+        interfaces = {}
+    for name, entries in interfaces.items():
+        if name in stats and not stats[name].isup:
+            continue
+        for entry in entries:
+            if entry.family not in (socket.AF_INET, socket.AF_INET6):
+                continue
+            address = entry.address.split("%", 1)[0]
+            if name.lower().startswith(("vethernet", "vmware", "virtualbox", "docker")):
+                virtual.add(address)
+            if not name.lower().startswith("tailscale") or ipaddress.ip_address(address).is_link_local:
+                continue
+            wildcard = "0.0.0.0" if entry.family == socket.AF_INET else "::"
+            if host in (wildcard, address):
+                tailscale.extend(discover_urls(address, port, https=https))
+
+    wildcard_bind = host in ("0.0.0.0", "::")
+    ordinary = [
+        url for url in urls if url not in tailscale
+        and (not wildcard_bind or urlsplit(url).hostname not in virtual)
+    ]
+    lan, local = group_access_urls(ordinary)
+    rows = [("指定地址" if urlsplit(url).hostname in virtual else "局域网", url) for url in lan]
+    rows.extend(("Tailscale", url) for url in dict.fromkeys(tailscale))
+    if show_local or not rows:
+        rows.extend(("本机", url) for url in local if urlsplit(url).hostname in ("127.0.0.1", "::1"))
+    return rows
